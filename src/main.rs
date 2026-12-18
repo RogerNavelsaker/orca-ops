@@ -101,7 +101,7 @@ fn main() -> ExitCode {
                         let wt_base = r.path().to_string_lossy().into_owned();
                         let repo_name = r.file_name().to_string_lossy().into_owned();
                         let sel = format!("path:{p}");
-                        let _ = run_orca(&["repo", "add", &p]);
+                        let _ = run_orca(&["repo", "add", "--path", &p]);
                         match run_orca(&["repo", "set", "--repo", &sel, "--external-worktree-visibility", "show", "--json"]) {
                             Ok(raw) => {
                                 if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
