@@ -99,16 +99,17 @@ fn main() -> ExitCode {
                     if main_dir.join(".git").exists() {
                         let p = main_dir.to_string_lossy().into_owned();
                         let wt_base = r.path().to_string_lossy().into_owned();
+                        let repo_name = r.file_name().to_string_lossy().into_owned();
                         let sel = format!("path:{p}");
                         let _ = run_orca(&["repo", "add", &p]);
                         match run_orca(&["repo", "set", "--repo", &sel, "--external-worktree-visibility", "show", "--json"]) {
                             Ok(raw) => {
                                 if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
                                     if let Some(setup_id) = val["result"]["repo"]["id"].as_str() {
-                                        let _ = run_orca(&["project", "setup-update", "--setup", setup_id, "--worktree-base-path", &wt_base, "--json"]);
+                                        let _ = run_orca(&["project", "setup-update", "--setup", setup_id, "--display-name", &repo_name, "--worktree-base-path", &wt_base, "--json"]);
                                     }
                                 }
-                                println!("registered {p} (worktree-base-path={wt_base}, external-worktree-visibility=show)");
+                                println!("registered {p} (display-name={repo_name}, worktree-base-path={wt_base}, external-worktree-visibility=show)");
                             }
                             Err(e) => eprintln!("error configuring {p}: {e}"),
                         }
