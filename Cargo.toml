@@ -1,0 +1,9 @@
+[package]
+name = "orca-ops"
+version = "0.1.0"
+edition = "2024"
+description = "Batch fan-out and cleanup companion for orca-ide."
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+serde_json = "1"
