@@ -12,8 +12,17 @@ struct Cli {
 enum Commands {
     /// Create worktrees, close initial shells, and start workers across multiple repos.
     FanOut(FanOutArgs),
+    /// Register /workspace/<owner>/<repo>/main in Orca with external-worktree-visibility=show.
+    Register(RegisterArgs),
     /// Show pending Orca workspace cleanup report.
     Cleanup,
+}
+
+#[derive(ClapArgs, Debug)]
+struct RegisterArgs {
+    /// Filter by owner (repeatable).
+    #[arg(short, long = "owner")]
+    owners: Vec<String>,
 }
 
 #[derive(ClapArgs, Debug)]
@@ -65,6 +74,32 @@ fn main() -> ExitCode {
                 match run_orca(&["orchestration", "worker-start", "--worktree", &wt_sel, "--spec-file", &args.spec_file, "--agent", &args.agent]) {
                     Ok(out) => print!("{out}"),
                     Err(e) => eprintln!("error starting worker for {repo}: {e}"),
+                }
+            }
+            ExitCode::SUCCESS
+        }
+        Commands::Register(args) => {
+            let Ok(owners) = std::fs::read_dir("/workspace") else {
+                eprintln!("error: /workspace not readable");
+                return ExitCode::from(1);
+            };
+            for o in owners.flatten() {
+                let oname = o.file_name().to_string_lossy().into_owned();
+                if !o.path().is_dir() || oname.starts_with('.') || (!args.owners.is_empty() && !args.owners.contains(&oname)) {
+                    continue;
+                }
+                let Ok(repos) = std::fs::read_dir(o.path()) else { continue };
+                for r in repos.flatten() {
+                    let main_dir = r.path().join("main");
+                    if main_dir.join(".git").exists() {
+                        let p = main_dir.to_string_lossy().into_owned();
+                        let sel = format!("path:{p}");
+                        let _ = run_orca(&["repo", "add", &p]);
+                        match run_orca(&["repo", "set", "--repo", &sel, "--external-worktree-visibility", "show", "--json"]) {
+                            Ok(_) => println!("registered {p} (external-worktree-visibility=show)"),
+                            Err(e) => eprintln!("error configuring {p}: {e}"),
+                        }
+                    }
                 }
             }
             ExitCode::SUCCESS
