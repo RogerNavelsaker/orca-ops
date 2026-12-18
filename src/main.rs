@@ -36,9 +36,9 @@ struct FanOutArgs {
     /// Spec file path for the worker.
     #[arg(long)]
     spec_file: String,
-    /// Agent name (e.g. codex, claude).
-    #[arg(long, default_value = "codex")]
-    agent: String,
+    /// Agent name (optional; defaults to Orca's configured default agent).
+    #[arg(long)]
+    agent: Option<String>,
 }
 
 fn run_orca(args: &[&str]) -> Result<String, String> {
@@ -71,7 +71,12 @@ fn main() -> ExitCode {
                         }
                     }
                 }
-                match run_orca(&["orchestration", "worker-start", "--worktree", &wt_sel, "--spec-file", &args.spec_file, "--agent", &args.agent]) {
+                let mut ws_args = vec!["orchestration", "worker-start", "--worktree", &wt_sel, "--spec-file", &args.spec_file];
+                if let Some(ref agent) = args.agent {
+                    ws_args.push("--agent");
+                    ws_args.push(agent);
+                }
+                match run_orca(&ws_args) {
                     Ok(out) => print!("{out}"),
                     Err(e) => eprintln!("error starting worker for {repo}: {e}"),
                 }
