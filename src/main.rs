@@ -56,22 +56,20 @@ fn main() -> ExitCode {
         Commands::FanOut(args) => {
             for repo in &args.repos {
                 let repo_sel = format!("path:{repo}");
-                if let Err(e) = run_orca(&["worktree", "create", "--no-parent", "--name", &args.name, "--repo", &repo_sel, "--base-branch", "origin/main"]) {
-                    eprintln!("error creating worktree for {repo}: {e}");
-                    continue;
-                }
-                let wt_sel = format!("name:{}", args.name);
-                if let Ok(raw) = run_orca(&["terminal", "list", "--worktree", &wt_sel, "--json"]) {
-                    if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
-                        if let Some(wt_path) = val["result"]["terminals"][0]["worktreePath"].as_str() {
-                            let _ = Command::new("direnv").args(["allow", wt_path]).output();
-                        }
-                        if let Some(handle) = val["result"]["terminals"][0]["handle"].as_str() {
-                            let _ = run_orca(&["terminal", "close", "--terminal", handle]);
-                        }
-                    }
-                }
-                let mut ws_args = vec!["orchestration", "worker-start", "--worktree", &wt_sel, "--spec-file", &args.spec_file];
+                let mut ws_args = vec![
+                    "orchestration",
+                    "worker-start",
+                    "--worktree",
+                    "new-top-level",
+                    "--repo",
+                    &repo_sel,
+                    "--name",
+                    &args.name,
+                    "--base-branch",
+                    "origin/main",
+                    "--spec-file",
+                    &args.spec_file,
+                ];
                 if let Some(ref agent) = args.agent {
                     ws_args.push("--agent");
                     ws_args.push(agent);
