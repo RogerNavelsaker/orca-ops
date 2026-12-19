@@ -56,7 +56,7 @@ fn main() -> ExitCode {
         Commands::FanOut(args) => {
             for repo in &args.repos {
                 let repo_sel = format!("path:{repo}");
-                if let Err(e) = run_orca(&["worktree", "create", "--name", &args.name, "--repo", &repo_sel, "--base-branch", "origin/main"]) {
+                if let Err(e) = run_orca(&["worktree", "create", "--no-parent", "--name", &args.name, "--repo", &repo_sel, "--base-branch", "origin/main"]) {
                     eprintln!("error creating worktree for {repo}: {e}");
                     continue;
                 }
