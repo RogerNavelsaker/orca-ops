@@ -64,6 +64,26 @@ fn run_orca(args: &[&str]) -> Result<String, String> {
     }
 }
 
+fn worktree_details(raw: &str, fallback_name: &str) -> (String, Option<String>) {
+    let value = serde_json::from_str::<serde_json::Value>(raw).unwrap_or_default();
+    let wt = value.get("result").unwrap_or(&value).get("worktree").unwrap_or(value.get("worktree").unwrap_or(&value));
+    let selector = wt.get("id").and_then(|v| v.as_str())
+        .or_else(|| wt.get("selector").and_then(|v| v.as_str()))
+        .map(|s| format!("id:{s}"))
+        .unwrap_or_else(|| format!("name:{fallback_name}"));
+    let path = wt.get("path").and_then(|v| v.as_str()).map(str::to_owned);
+    (selector, path)
+}
+
+fn terminal_handles(raw: &str) -> Vec<String> {
+    let value = serde_json::from_str::<serde_json::Value>(raw).unwrap_or_default();
+    let terminals = value.get("result").and_then(|v| v.get("terminals"))
+        .or_else(|| value.get("terminals")).or_else(|| value.get("result")).unwrap_or(&value);
+    terminals.as_array().into_iter().flatten().filter_map(|t| {
+        t.get("handle").or_else(|| t.get("id")).and_then(|v| v.as_str()).map(str::to_owned)
+    }).collect()
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let explicit_output = cli.output.json || cli.output.robot || cli.output.format.is_some();
@@ -74,20 +94,33 @@ fn main() -> ExitCode {
         Commands::FanOut(args) => {
             for repo in &args.repos {
                 let repo_sel = format!("path:{repo}");
-                let mut ws_args = vec![
-                    "orchestration",
-                    "worker-start",
-                    "--worktree",
-                    "new-top-level",
-                    "--repo",
-                    &repo_sel,
-                    "--name",
-                    &args.name,
-                    "--base-branch",
-                    "origin/main",
-                    "--spec-file",
-                    &args.spec_file,
-                ];
+                let create_args = ["worktree", "create", "--no-parent", "--name", &args.name, "--repo", &repo_sel, "--base-branch", "origin/main", "--json"];
+                let (wt_sel, wt_path) = match run_orca(&create_args) {
+                    Ok(raw) => worktree_details(&raw, &args.name),
+                    Err(e) => {
+                        errors.push(format!("error creating worktree for {repo}: {e}"));
+                        continue;
+                    }
+                };
+                match run_orca(&["terminal", "list", "--worktree", &wt_sel, "--json"]) {
+                    Ok(raw) => {
+                        if let Some(path) = wt_path.as_deref()
+                            && let Err(e) = Command::new("direnv").args(["allow", path]).status()
+                        {
+                            errors.push(format!("error allowing direnv for {path}: {e}"));
+                        }
+                        for handle in terminal_handles(&raw) {
+                            if let Err(e) = run_orca(&["terminal", "close", "--terminal", &handle]) {
+                                errors.push(format!("error closing terminal {handle}: {e}"));
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        errors.push(format!("error listing terminals for {wt_sel}: {e}"));
+                        continue;
+                    }
+                }
+                let mut ws_args = vec!["orchestration", "worker-start", "--worktree", &wt_sel, "--spec-file", &args.spec_file];
                 if let Some(ref agent) = args.agent {
                     ws_args.push("--agent");
                     ws_args.push(agent);
@@ -212,4 +245,26 @@ fn main() -> ExitCode {
         }
     }
     code
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{terminal_handles, worktree_details};
+
+    #[test]
+    fn parses_created_worktree_details() {
+        let raw = r#"{"result":{"worktree":{"id":"wt-123","path":"/tmp/wt"}}}"#;
+        assert_eq!(worktree_details(raw, "task"), ("id:wt-123".into(), Some("/tmp/wt".into())));
+    }
+
+    #[test]
+    fn falls_back_to_name_for_unrecognized_create_json() {
+        assert_eq!(worktree_details("{}", "task").0, "name:task");
+    }
+
+    #[test]
+    fn parses_terminal_handles() {
+        let raw = r#"{"result":{"terminals":[{"handle":"term-a"},{"id":"term-b"}]}}"#;
+        assert_eq!(terminal_handles(raw), vec!["term-a", "term-b"]);
+    }
 }
