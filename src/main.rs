@@ -86,7 +86,7 @@ fn terminal_handles(raw: &str) -> Vec<String> {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    let explicit_output = cli.output.json || cli.output.robot || cli.output.format.is_some();
+    let explicit_output = cli.output.robot || cli.output.format.is_some();
     let mode = cli.output.resolve();
     let mut output = Vec::new();
     let mut errors = Vec::new();
@@ -212,7 +212,7 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
     };
-    if explicit_output && mode != OutputMode::Human {
+    if explicit_output && mode != OutputMode::Table {
         let data = serde_json::json!({"output": output, "errors": errors});
         let envelope = if code == ExitCode::SUCCESS {
             Envelope::success(data)
