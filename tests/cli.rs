@@ -1,0 +1,65 @@
+use std::process::Command;
+
+fn command() -> Command {
+    Command::new(env!("CARGO_BIN_EXE_orca-ops"))
+}
+
+#[test]
+fn existing_command_help_and_new_output_flags_are_available() {
+    for args in [
+        vec!["fan-out", "--help"],
+        vec!["register", "--help"],
+        vec!["cleanup", "--help"],
+        vec!["--format", "toon", "cleanup", "--help"],
+        vec!["--robot", "cleanup", "--help"],
+    ] {
+        assert!(command().args(args).output().unwrap().status.success());
+    }
+}
+
+#[test]
+fn completions_cover_existing_commands() {
+    for shell in ["bash", "zsh", "fish", "nushell", "power-shell"] {
+        let output = command().args(["completions", shell]).output().unwrap();
+        assert!(
+            output.status.success(),
+            "{shell}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert!(text.contains("fan-out") && text.contains("register") && text.contains("cleanup"));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn cleanup_preserves_original_json_and_supports_structured_modes() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!("orca-ops-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mock = dir.join("orca-ide");
+    std::fs::write(
+        &mock,
+        "#!/bin/sh\nprintf '%s\\n' '{\"result\":{\"pending\":2}}'\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&mock, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let invoke = |args: &[&str]| command().env("PATH", &dir).args(args).output().unwrap();
+    let legacy = invoke(&["cleanup"]);
+    assert!(legacy.status.success());
+    assert_eq!(legacy.stdout, b"{\"result\":{\"pending\":2}}\n\n");
+    let robot = invoke(&["--robot", "cleanup"]);
+    let value: serde_json::Value = serde_json::from_slice(&robot.stdout).unwrap();
+    assert_eq!(value["ok"], true);
+    assert_eq!(
+        value["data"]["output"][0],
+        "{\"result\":{\"pending\":2}}\n\n"
+    );
+    let toon = invoke(&["--format", "toon", "cleanup"]);
+    assert!(
+        String::from_utf8(toon.stdout)
+            .unwrap()
+            .starts_with("ok: true\n")
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}

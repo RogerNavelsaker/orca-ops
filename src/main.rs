@@ -1,9 +1,18 @@
-use clap::{Args as ClapArgs, Parser, Subcommand};
+use clap::{Args as ClapArgs, CommandFactory, Parser, Subcommand};
+use rhizome::completions::{CompletionShell, generate_completions};
+use rhizome::output::{Envelope, OutputArgs, OutputMode};
+use rhizome::ui::{DiagnosticLevel, Style, diagnostic};
 use std::process::{Command, ExitCode};
 
 #[derive(Parser, Debug)]
-#[command(name = "orca-ops", version, about = "Batch fan-out and cleanup companion for orca-ide.")]
+#[command(
+    name = "orca-ops",
+    version,
+    about = "Batch fan-out and cleanup companion for orca-ide."
+)]
 struct Cli {
+    #[command(flatten)]
+    output: OutputArgs,
     #[command(subcommand)]
     command: Commands,
 }
@@ -16,6 +25,8 @@ enum Commands {
     Register(RegisterArgs),
     /// Show pending Orca workspace cleanup report.
     Cleanup,
+    /// Generate shell completions.
+    Completions { shell: CompletionShell },
 }
 
 #[derive(ClapArgs, Debug)]
@@ -42,7 +53,10 @@ struct FanOutArgs {
 }
 
 fn run_orca(args: &[&str]) -> Result<String, String> {
-    let out = Command::new("orca-ide").args(args).output().map_err(|e| e.to_string())?;
+    let out = Command::new("orca-ide")
+        .args(args)
+        .output()
+        .map_err(|e| e.to_string())?;
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     } else {
@@ -52,7 +66,11 @@ fn run_orca(args: &[&str]) -> Result<String, String> {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    match cli.command {
+    let explicit_output = cli.output.json || cli.output.robot || cli.output.format.is_some();
+    let mode = cli.output.resolve();
+    let mut output = Vec::new();
+    let mut errors = Vec::new();
+    let code = match cli.command {
         Commands::FanOut(args) => {
             for repo in &args.repos {
                 let repo_sel = format!("path:{repo}");
@@ -75,23 +93,35 @@ fn main() -> ExitCode {
                     ws_args.push(agent);
                 }
                 match run_orca(&ws_args) {
-                    Ok(out) => print!("{out}"),
-                    Err(e) => eprintln!("error starting worker for {repo}: {e}"),
+                    Ok(out) => output.push(out),
+                    Err(e) => errors.push(format!("error starting worker for {repo}: {e}")),
                 }
             }
             ExitCode::SUCCESS
         }
         Commands::Register(args) => {
             let Ok(owners) = std::fs::read_dir("/workspace") else {
-                eprintln!("error: /workspace not readable");
+                eprintln!(
+                    "{}",
+                    diagnostic(
+                        DiagnosticLevel::Error,
+                        "/workspace not readable",
+                        Style::for_stderr()
+                    )
+                );
                 return ExitCode::from(1);
             };
             for o in owners.flatten() {
                 let oname = o.file_name().to_string_lossy().into_owned();
-                if !o.path().is_dir() || oname.starts_with('.') || (!args.owners.is_empty() && !args.owners.contains(&oname)) {
+                if !o.path().is_dir()
+                    || oname.starts_with('.')
+                    || (!args.owners.is_empty() && !args.owners.contains(&oname))
+                {
                     continue;
                 }
-                let Ok(repos) = std::fs::read_dir(o.path()) else { continue };
+                let Ok(repos) = std::fs::read_dir(o.path()) else {
+                    continue;
+                };
                 for r in repos.flatten() {
                     let main_dir = r.path().join("main");
                     if main_dir.join(".git").exists() {
@@ -100,16 +130,34 @@ fn main() -> ExitCode {
                         let repo_name = r.file_name().to_string_lossy().into_owned();
                         let sel = format!("path:{p}");
                         let _ = run_orca(&["repo", "add", "--path", &p]);
-                        match run_orca(&["repo", "set", "--repo", &sel, "--external-worktree-visibility", "inherit", "--json"]) {
+                        match run_orca(&[
+                            "repo",
+                            "set",
+                            "--repo",
+                            &sel,
+                            "--external-worktree-visibility",
+                            "inherit",
+                            "--json",
+                        ]) {
                             Ok(raw) => {
-                                if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
-                                    if let Some(setup_id) = val["result"]["repo"]["id"].as_str() {
-                                        let _ = run_orca(&["project", "setup-update", "--setup", setup_id, "--display-name", &repo_name, "--worktree-base-path", &wt_base, "--json"]);
-                                    }
+                                if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw)
+                                    && let Some(setup_id) = val["result"]["repo"]["id"].as_str()
+                                {
+                                    let _ = run_orca(&[
+                                        "project",
+                                        "setup-update",
+                                        "--setup",
+                                        setup_id,
+                                        "--display-name",
+                                        &repo_name,
+                                        "--worktree-base-path",
+                                        &wt_base,
+                                        "--json",
+                                    ]);
                                 }
-                                println!("registered {p} (display-name={repo_name}, worktree-base-path={wt_base}, external-worktree-visibility=inherit)");
+                                output.push(format!("registered {p} (display-name={repo_name}, worktree-base-path={wt_base}, external-worktree-visibility=inherit)\n"));
                             }
-                            Err(e) => eprintln!("error configuring {p}: {e}"),
+                            Err(e) => errors.push(format!("error configuring {p}: {e}")),
                         }
                     }
                 }
@@ -118,13 +166,50 @@ fn main() -> ExitCode {
         }
         Commands::Cleanup => match run_orca(&["workspace", "cleanup", "report", "--json"]) {
             Ok(out) => {
-                println!("{out}");
+                output.push(format!("{out}\n"));
                 ExitCode::SUCCESS
             }
             Err(e) => {
-                eprintln!("error: {e}");
+                errors.push(format!("error: {e}"));
                 ExitCode::from(1)
             }
         },
+        Commands::Completions { shell } => {
+            generate_completions(&mut Cli::command(), shell, &mut std::io::stdout());
+            return ExitCode::SUCCESS;
+        }
+    };
+    if explicit_output && mode != OutputMode::Human {
+        let data = serde_json::json!({"output": output, "errors": errors});
+        let envelope = if code == ExitCode::SUCCESS {
+            Envelope::success(data)
+        } else {
+            Envelope::failure(
+                "command_failed",
+                data["errors"]
+                    .as_array()
+                    .and_then(|errors| errors.first())
+                    .and_then(|error| error.as_str())
+                    .unwrap_or("command failed"),
+            )
+        };
+        println!("{}", envelope.serialize(mode).expect("output serializes"));
+    } else {
+        if !cli.output.quiet {
+            for item in output {
+                print!("{item}");
+            }
+        }
+        for error in errors {
+            if let Some(message) = error.strip_prefix("error: ") {
+                eprintln!(
+                    "{}",
+                    diagnostic(DiagnosticLevel::Error, message, Style::for_stderr())
+                );
+            } else {
+                eprintln!("{error}");
+            }
+        }
     }
+    code
 }
