@@ -22,10 +22,12 @@ struct Cli {
 enum Commands {
     /// Create worktrees, close initial shells, and start workers across multiple repos.
     FanOut(FanOutArgs),
-    /// Register /workspace/<owner>/<repo>/main in Orca with external-worktree-visibility=show.
+    /// Register /workspace/<owner>/<repo>/main in Orca with external-worktree-visibility=inherit.
     Register(RegisterArgs),
     /// Show pending Orca workspace cleanup report.
     Cleanup,
+    /// Check orca-ide availability and /workspace readability.
+    Doctor,
     /// Generate shell completions.
     Completions { shell: CompletionShell },
     /// Print machine-readable CLI capabilities.
@@ -117,7 +119,7 @@ fn main() -> ExitCode {
                 match run_orca(&["terminal", "list", "--worktree", &wt_sel, "--json"]) {
                     Ok(raw) => {
                         if let Some(path) = wt_path.as_deref()
-                            && let Err(e) = Command::new("direnv").args(["allow", path]).status()
+                            && let Err(e) = Command::new("direnv").args(["allow", path]).output()
                         {
                             errors.push(format!("error allowing direnv for {path}: {e}"));
                         }
@@ -142,18 +144,31 @@ fn main() -> ExitCode {
                     Err(e) => errors.push(format!("error starting worker for {repo}: {e}")),
                 }
             }
-            ExitCode::SUCCESS
+            if errors.is_empty() {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::from(1)
+            }
         }
         Commands::Register(args) => {
             let Ok(owners) = std::fs::read_dir("/workspace") else {
-                eprintln!(
-                    "{}",
-                    diagnostic(
-                        DiagnosticLevel::Error,
+                if explicit_output && mode != OutputMode::Table {
+                    let _ = rhizome::output::emit_failure(
+                        mode,
+                        rhizome::output::ErrorCode::NotFound,
                         "/workspace not readable",
-                        Style::for_stderr()
-                    )
-                );
+                        cli.output.quiet,
+                    );
+                } else {
+                    eprintln!(
+                        "{}",
+                        diagnostic(
+                            DiagnosticLevel::Error,
+                            "/workspace not readable",
+                            Style::for_stderr()
+                        )
+                    );
+                }
                 return ExitCode::from(1);
             };
             for o in owners.flatten() {
@@ -207,7 +222,11 @@ fn main() -> ExitCode {
                     }
                 }
             }
-            ExitCode::SUCCESS
+            if errors.is_empty() {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::from(1)
+            }
         }
         Commands::Cleanup => match run_orca(&["workspace", "cleanup", "report", "--json"]) {
             Ok(out) => {
@@ -219,6 +238,21 @@ fn main() -> ExitCode {
                 ExitCode::from(1)
             }
         },
+        Commands::Doctor => {
+            match run_orca(&["--version"]) {
+                Ok(_) => output.push("orca-ide: available\n".into()),
+                Err(e) => errors.push(format!("error: orca-ide not available: {e}")),
+            }
+            match std::fs::read_dir("/workspace") {
+                Ok(_) => output.push("/workspace: readable\n".into()),
+                Err(e) => errors.push(format!("error: /workspace not readable: {e}")),
+            }
+            if errors.is_empty() {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::from(1)
+            }
+        }
         Commands::Completions { shell } => {
             generate_completions(&mut Cli::command(), shell, &mut std::io::stdout());
             return ExitCode::SUCCESS;
