@@ -90,17 +90,44 @@ fn terminal_handles(raw: &str) -> Vec<String> {
 }
 
 fn parse_cli() -> Cli {
-    let matches = Cli::command()
+    let cmd = Cli::command()
         .mut_arg("robot", |a| a.global(true))
         .mut_arg("format", |a| a.global(true))
-        .mut_arg("quiet", |a| a.global(true))
-        .get_matches();
-    Cli::from_arg_matches(&matches).expect("valid CLI arguments")
+        .mut_arg("quiet", |a| a.global(true));
+    let matches = match cmd.try_get_matches() {
+        Ok(m) => m,
+        Err(e) => {
+            use clap::error::ErrorKind;
+            use std::io::IsTerminal;
+            if matches!(e.kind(), ErrorKind::DisplayHelp | ErrorKind::DisplayVersion) {
+                e.exit();
+            }
+            let args: Vec<String> = std::env::args().collect();
+            let is_machine = args.iter().any(|a| a == "--robot" || a == "--format" || a.starts_with("--format="))
+                || !std::io::stdout().is_terminal();
+            if is_machine {
+                let mode = if args.iter().any(|a| a == "toon") {
+                    OutputMode::Toon
+                } else {
+                    OutputMode::Json
+                };
+                let quiet = args.iter().any(|a| a == "--quiet" || a == "-q");
+                let _ = rhizome::output::emit_failure(
+                    mode,
+                    rhizome::output::ErrorCode::Usage,
+                    &e.to_string(),
+                    quiet,
+                );
+                std::process::exit(2);
+            }
+            e.exit();
+        }
+    };
+    Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit())
 }
 
 fn main() -> ExitCode {
     let cli = parse_cli();
-    let explicit_output = cli.output.robot || cli.output.format.is_some();
     let mode = cli.output.resolve();
     let mut output = Vec::new();
     let mut errors = Vec::new();
@@ -118,10 +145,20 @@ fn main() -> ExitCode {
                 };
                 match run_orca(&["terminal", "list", "--worktree", &wt_sel, "--json"]) {
                     Ok(raw) => {
-                        if let Some(path) = wt_path.as_deref()
-                            && let Err(e) = Command::new("direnv").args(["allow", path]).output()
-                        {
-                            errors.push(format!("error allowing direnv for {path}: {e}"));
+                        if let Some(path) = wt_path.as_deref() {
+                            match Command::new("direnv").args(["allow", path]).output() {
+                                Ok(out) if !out.status.success() => {
+                                    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+                                    let detail = if stderr.is_empty() {
+                                        out.status.to_string()
+                                    } else {
+                                        stderr
+                                    };
+                                    errors.push(format!("error allowing direnv for {path}: {detail}"));
+                                }
+                                Err(e) => errors.push(format!("error allowing direnv for {path}: {e}")),
+                                _ => {}
+                            }
                         }
                         for handle in terminal_handles(&raw) {
                             if let Err(e) = run_orca(&["terminal", "close", "--terminal", &handle]) {
@@ -152,7 +189,7 @@ fn main() -> ExitCode {
         }
         Commands::Register(args) => {
             let Ok(owners) = std::fs::read_dir("/workspace") else {
-                if explicit_output && mode != OutputMode::Table {
+                if mode != OutputMode::Table {
                     let _ = rhizome::output::emit_failure(
                         mode,
                         rhizome::output::ErrorCode::NotFound,
@@ -189,7 +226,11 @@ fn main() -> ExitCode {
                         let wt_base = r.path().to_string_lossy().into_owned();
                         let repo_name = r.file_name().to_string_lossy().into_owned();
                         let sel = format!("path:{p}");
-                        let _ = run_orca(&["repo", "add", "--path", &p]);
+                        if let Err(e) = run_orca(&["repo", "add", "--path", &p])
+                            && !e.to_lowercase().contains("already")
+                        {
+                            errors.push(format!("error adding repo {p}: {e}"));
+                        }
                         match run_orca(&[
                             "repo",
                             "set",
@@ -203,7 +244,7 @@ fn main() -> ExitCode {
                                 if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw)
                                     && let Some(setup_id) = val["result"]["repo"]["id"].as_str()
                                 {
-                                    let _ = run_orca(&[
+                                    if let Err(e) = run_orca(&[
                                         "project",
                                         "setup-update",
                                         "--setup",
@@ -213,7 +254,9 @@ fn main() -> ExitCode {
                                         "--worktree-base-path",
                                         &wt_base,
                                         "--json",
-                                    ]);
+                                    ]) {
+                                        errors.push(format!("error updating project setup for {p}: {e}"));
+                                    }
                                 }
                                 output.push(format!("registered {p} (display-name={repo_name}, worktree-base-path={wt_base}, external-worktree-visibility=inherit)\n"));
                             }
@@ -266,21 +309,25 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
     };
-    if explicit_output && mode != OutputMode::Table {
-        let data = serde_json::json!({"output": output, "errors": errors});
-        let envelope = if code == ExitCode::SUCCESS {
-            Envelope::success(data)
+    if mode != OutputMode::Table {
+        if code == ExitCode::SUCCESS {
+            if !cli.output.quiet {
+                let data = serde_json::json!({"output": output, "errors": errors});
+                println!("{}", Envelope::success(data).serialize(mode).expect("output serializes"));
+            }
         } else {
-            Envelope::failure(
-                "command_failed",
-                data["errors"]
-                    .as_array()
-                    .and_then(|errors| errors.first())
-                    .and_then(|error| error.as_str())
-                    .unwrap_or("command failed"),
-            )
-        };
-        println!("{}", envelope.serialize(mode).expect("output serializes"));
+            let message = if errors.is_empty() {
+                "command failed".to_owned()
+            } else {
+                errors.join("; ")
+            };
+            let _ = rhizome::output::emit_failure(
+                mode,
+                rhizome::output::ErrorCode::CommandFailed,
+                &message,
+                cli.output.quiet,
+            );
+        }
     } else {
         if !cli.output.quiet {
             for item in output {
