@@ -7,4 +7,4 @@ description = "Batch fan-out and cleanup companion for orca-ide."
 [dependencies]
 clap = { version = "4", features = ["derive"] }
 serde_json = "1"
-rhizome = { git = "https://github.com/RogerNavelsaker/rhizome.git", rev = "92a17b9c17bdac386678ccdf46e67a10b146d3c8", default-features = false }
+rhizome = { git = "https://github.com/RogerNavelsaker/rhizome.git", rev = "a792b7a24465fb09da3702c3a33ca9ce3fd2e83a", default-features = false }
