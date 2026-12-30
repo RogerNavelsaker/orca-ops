@@ -1,4 +1,5 @@
 use clap::{Args as ClapArgs, CommandFactory, Parser, Subcommand};
+use rhizome::capabilities::{from_clap, format_capabilities};
 use rhizome::completions::{CompletionShell, generate_completions};
 use rhizome::output::{Envelope, OutputArgs, OutputMode};
 use rhizome::ui::{DiagnosticLevel, Style, diagnostic};
@@ -27,6 +28,8 @@ enum Commands {
     Cleanup,
     /// Generate shell completions.
     Completions { shell: CompletionShell },
+    /// Print machine-readable CLI capabilities.
+    Capabilities,
 }
 
 #[derive(ClapArgs, Debug)]
@@ -209,6 +212,14 @@ fn main() -> ExitCode {
         },
         Commands::Completions { shell } => {
             generate_completions(&mut Cli::command(), shell, &mut std::io::stdout());
+            return ExitCode::SUCCESS;
+        }
+        Commands::Capabilities => {
+            let caps = from_clap("orca-ops", &Cli::command());
+            println!(
+                "{}",
+                format_capabilities(&caps, mode).expect("capabilities serialize")
+            );
             return ExitCode::SUCCESS;
         }
     };
