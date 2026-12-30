@@ -63,3 +63,35 @@ fn cleanup_preserves_original_json_and_supports_structured_modes() {
     );
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn capabilities_supports_global_format_flags_and_returns_object() {
+    for args in [
+        vec!["capabilities", "--format", "json"],
+        vec!["--format", "json", "capabilities"],
+    ] {
+        let output = command().args(&args).output().unwrap();
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(value["ok"], true);
+        assert!(value["data"]["commands"].is_array());
+    }
+
+    for args in [
+        vec!["capabilities", "--format", "table"],
+        vec!["--format", "table", "capabilities"],
+    ] {
+        let output = command().args(&args).output().unwrap();
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(stdout.contains("orca-ops"));
+    }
+}

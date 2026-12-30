@@ -1,4 +1,4 @@
-use clap::{Args as ClapArgs, CommandFactory, Parser, Subcommand};
+use clap::{Args as ClapArgs, CommandFactory, FromArgMatches, Parser, Subcommand};
 use rhizome::capabilities::{from_clap, format_capabilities};
 use rhizome::completions::{CompletionShell, generate_completions};
 use rhizome::output::{Envelope, OutputArgs, OutputMode};
@@ -87,8 +87,17 @@ fn terminal_handles(raw: &str) -> Vec<String> {
     }).collect()
 }
 
+fn parse_cli() -> Cli {
+    let matches = Cli::command()
+        .mut_arg("robot", |a| a.global(true))
+        .mut_arg("format", |a| a.global(true))
+        .mut_arg("quiet", |a| a.global(true))
+        .get_matches();
+    Cli::from_arg_matches(&matches).expect("valid CLI arguments")
+}
+
 fn main() -> ExitCode {
-    let cli = Cli::parse();
+    let cli = parse_cli();
     let explicit_output = cli.output.robot || cli.output.format.is_some();
     let mode = cli.output.resolve();
     let mut output = Vec::new();
