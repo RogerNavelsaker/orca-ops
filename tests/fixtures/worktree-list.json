@@ -1,0 +1,30 @@
+{
+  "id": "response-fixture-001",
+  "ok": true,
+  "result": {
+    "worktrees": [
+      {
+        "id": "worktree-001",
+        "displayName": "fixture-worktree-001",
+        "path": "/workspace/fixture/repository-001",
+        "head": "0000000000000000000000000000000000000001",
+        "branch": "refs/heads/fixture/representative"
+      },
+      {
+        "id": "worktree-002",
+        "displayName": "fixture-worktree-002",
+        "path": "/workspace/fixture/repository-002",
+        "head": "0000000000000000000000000000000000000002",
+        "branch": "refs/heads/fixture/main"
+      },
+      {
+        "id": "worktree-003",
+        "displayName": "fixture-worktree-003",
+        "path": "/workspace/fixture/repository-003",
+        "head": "0000000000000000000000000000000000000003",
+        "branch": "refs/heads/fixture/main"
+      }
+    ],
+    "truncated": true
+  }
+}
