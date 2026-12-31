@@ -5,7 +5,6 @@ import json
 import re
 import sys
 from pathlib import Path
-from urllib.parse import urlparse
 
 REQUIRED = ("id", "displayName", "path", "head", "branch")
 SECRET_PATTERNS = (
@@ -15,37 +14,55 @@ SECRET_PATTERNS = (
 )
 HOME_PATH = re.compile(r"(?:^|[\s\"'])/(?:home|Users)/[^/\s\"']+", re.I)
 REMOTE_SCHEME = re.compile(r"\b(?:https?|ssh|git)://", re.I)
-
+REF = re.compile(r"^refs/.+")
 
 def fail(message):
     raise ValueError(message)
 
 
-def validate(value):
+def require_object(value, name):
     if not isinstance(value, dict):
-        fail("top-level response must be an object")
+        fail(f"{name} must be an object")
+
+
+def validate(value):
+    require_object(value, "top-level response")
     if not isinstance(value.get("id"), str) or not value["id"]:
         fail("response id must be a non-empty string")
     if not isinstance(value.get("ok"), bool):
         fail("response ok must be boolean")
     result = value.get("result")
-    if not isinstance(result, dict):
-        fail("result must be an object")
+    require_object(result, "result")
     if not isinstance(result.get("truncated"), bool):
         fail("result.truncated must be boolean")
+    if result["truncated"]:
+        fail("baseline worktree response must not be truncated")
     worktrees = result.get("worktrees")
     if not isinstance(worktrees, list):
         fail("result.worktrees must be an array")
+    if "totalCount" in result and (not isinstance(result["totalCount"], int) or isinstance(result["totalCount"], bool) or result["totalCount"] < 0):
+        fail("result.totalCount must be a non-negative integer")
+    if "hostScope" in result:
+        scope = result["hostScope"]
+        require_object(scope, "result.hostScope")
+        for field in ("hostIds", "omittedHostIds"):
+            if field in scope and (not isinstance(scope[field], list) or not all(isinstance(item, str) for item in scope[field])):
+                fail(f"result.hostScope.{field} must be an array of strings")
     for index, worktree in enumerate(worktrees):
-        if not isinstance(worktree, dict):
-            fail(f"worktrees[{index}] must be an object")
+        require_object(worktree, f"worktrees[{index}]")
         for field in REQUIRED:
-            if not isinstance(worktree.get(field), str) or not worktree[field]:
-                fail(f"worktrees[{index}].{field} must be a non-empty string")
-        if not worktree["path"].startswith("/"):
-            fail(f"worktrees[{index}].path must preserve absolute-path semantics")
-        if not worktree["branch"].startswith("refs/"):
-            fail(f"worktrees[{index}].branch must preserve full-ref semantics")
+            if not isinstance(worktree.get(field), str):
+                fail(f"worktrees[{index}].{field} must be a string")
+        path = worktree["path"]
+        if not path.startswith("/") or "\\" in path or ".." in path.split("/"):
+            fail(f"worktrees[{index}].path must be a normalized absolute path")
+        repo_id, separator, id_path = worktree["id"].partition("::")
+        if not separator or not repo_id or id_path != path:
+            fail(f"worktrees[{index}].id must be repoId:: followed by its exact path")
+        if not worktree["head"]:
+            fail(f"worktrees[{index}].head must be non-empty")
+        if worktree["branch"] and not REF.fullmatch(worktree["branch"]):
+            fail(f"worktrees[{index}].branch must be empty or a full refs/... name")
     text = json.dumps(value, ensure_ascii=False)
     if HOME_PATH.search(text):
         fail("response contains a local home path or account name")
@@ -57,25 +74,37 @@ def validate(value):
 
 
 def self_test():
-    good = {
-        "id": "synthetic-response", "ok": True,
-        "result": {"truncated": True, "worktrees": [{
-            "id": "synthetic-worktree", "displayName": "fixture", "path": "/workspace/fixture/repo",
-            "head": "0" * 40, "branch": "refs/heads/main",
-        }]},
-    }
+    def row(branch="refs/heads/main"):
+        path = "/workspace/fixture/repo"
+        return {"id": f"synthetic-repo::{path}", "displayName": "fixture", "path": path,
+                "head": "0" * 40, "branch": branch}
+
+    good = {"id": "synthetic-response", "ok": True,
+            "result": {"truncated": False, "worktrees": [row(), row("")],
+                       "totalCount": 2,
+                       "hostScope": {"hostIds": ["synthetic-host"], "omittedHostIds": []}}}
     validate(good)
-    bad_cases = []
-    malformed = json.loads(json.dumps(good)); malformed["result"]["truncated"] = "true"; bad_cases.append(malformed)
-    malformed = json.loads(json.dumps(good)); del malformed["result"]["worktrees"][0]["head"]; bad_cases.append(malformed)
-    for field, value in (("path", "/home/alice/private/repo"), ("comment", "token=synthetic-secret"), ("branch", "https://example.invalid/repo"), ("displayName", "-----BEGIN PRIVATE KEY-----")):
-        malicious = json.loads(json.dumps(good)); malicious["result"]["worktrees"][0][field] = value; bad_cases.append(malicious)
-    for candidate in bad_cases:
+
+    def rejects(name, mutate):
+        candidate = json.loads(json.dumps(good))
+        mutate(candidate)
         try:
             validate(candidate)
         except ValueError:
-            continue
-        fail("negative self-test unexpectedly accepted a malformed or sensitive input")
+            return
+        fail(f"negative self-test unexpectedly accepted {name}")
+
+    rejects("truncated response", lambda c: c["result"].__setitem__("truncated", True))
+    rejects("wrong truncated type", lambda c: c["result"].__setitem__("truncated", "false"))
+    rejects("missing required field", lambda c: c["result"]["worktrees"][0].pop("head"))
+    rejects("mismatched composite id", lambda c: c["result"]["worktrees"][0].__setitem__("id", "repo::/other/path"))
+    rejects("malformed composite id", lambda c: c["result"]["worktrees"][0].__setitem__("id", "::/workspace/fixture/repo"))
+    rejects("home path", lambda c: c["result"]["worktrees"][0].__setitem__("path", "/home/alice/private"))
+    rejects("credential", lambda c: c["result"]["worktrees"][0].__setitem__("displayName", "token=synthetic-secret"))
+    rejects("remote URL", lambda c: c["result"]["worktrees"][0].__setitem__("branch", "https://example.invalid/repo"))
+    rejects("private key", lambda c: c["result"]["worktrees"][0].__setitem__("displayName", "-----BEGIN PRIVATE KEY-----"))
+    rejects("malformed total count", lambda c: c["result"].__setitem__("totalCount", "2"))
+    rejects("malformed host scope", lambda c: c["result"]["hostScope"].__setitem__("hostIds", "host"))
 
 
 def main():
