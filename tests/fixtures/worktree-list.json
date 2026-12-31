@@ -1,0 +1,37 @@
+{
+  "id": "response-fixture-002",
+  "ok": true,
+  "result": {
+    "worktrees": [
+      {
+        "id": "synthetic-repo-001::/workspace/fixture/orca-ops/worktree-001",
+        "displayName": "fixture-worktree-001",
+        "path": "/workspace/fixture/orca-ops/worktree-001",
+        "head": "0000000000000000000000000000000000000001",
+        "branch": "refs/heads/fixture/main"
+      },
+      {
+        "id": "synthetic-repo-002::/workspace/fixture/orca-ops/worktree-002",
+        "displayName": "fixture-worktree-002",
+        "path": "/workspace/fixture/orca-ops/worktree-002",
+        "head": "0000000000000000000000000000000000000002",
+        "branch": "refs/heads/fixture/main"
+      },
+      {
+        "id": "synthetic-repo-003::/workspace/fixture/orca-ops/worktree-003",
+        "displayName": "fixture-worktree-003",
+        "path": "/workspace/fixture/orca-ops/worktree-003",
+        "head": "0000000000000000000000000000000000000003",
+        "branch": "refs/heads/fixture/main"
+      }
+    ],
+    "truncated": false,
+    "totalCount": 3,
+    "hostScope": {
+      "hostIds": [
+        "synthetic-host"
+      ],
+      "omittedHostIds": []
+    }
+  }
+}
